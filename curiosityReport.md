@@ -6,7 +6,7 @@ Throughout the field of software engineering, from the classes in university to 
 
 ## What I did to research the topic
 
-In order to understand more this topic, I read the articles in the resources list, as well as queried both the internet and AI about portions and terminology I was unsure of. I came in with a very broad perspective, and narrowed it down with a lot of help to specific safety guidelines, and then picked the most interesting one that I would have liked to have known more about during my internship, when there were several times I wish something had caught and rolled back.
+To understand this topic better, I read the articles in the resources list, as well as queried both the internet and AI about portions and terminology I was unsure of. I came in with a very broad perspective, and narrowed it down with a lot of help to specific safety guidelines, and then picked the most interesting one that I would have liked to have known more about during my internship, when there were several times I wish something had caught and rolled back. I also ran the experiments against my jwt-pizza-service deployment on AWS, gathering data and seeing the results and issues for myself. The biggest thing this turned up was that circuit breaker was off for my project at all, so this report not only helped me learn more, but also improve this project.
 
 ## What does ECS rollback do?
 
@@ -158,7 +158,9 @@ In the build job, after `Tests` and before `Create dist`:
 
 ### Setup B: measurement
 
-**B1. Local env file `curiosity/env.sh`** (gitignored): `AWS_REGION`, `CLUSTER`, `SERVICE`, `BASE`, `TG_ARN`, `LOG_GROUP`, `REPO`, `WF=ci.yml`, and `GH` (path to the `gh` executable).
+The measurement scripts are in this repo's [`curiosity/`](curiosity/) folder, next to this report. They don't depend on the service code (they call `gh -R N3ptune/jwt-pizza-service` and `aws` directly), so they can be run from a checkout of this repo.
+
+**B1. Local env file `curiosity/env.sh`** (gitignored; copy [`curiosity/env.example.sh`](curiosity/env.example.sh) and adjust): `AWS_REGION`, `CLUSTER`, `SERVICE`, `BASE`, `TG_ARN`, `LOG_GROUP`, `REPO`, `WF=ci.yml`, and `GH` (path to the `gh` executable).
 
 **B2. Probe `curiosity/probe.sh`**: loops with a 1 s sleep; measured about one sample every 2.3 s, because of curl/TLS overhead from Windows Git Bash. Each sample logs the epoch time, the UTC time, the status of `GET /`, the status of `GET /api/order/menu`, and the version that `/` reports.
 
@@ -302,8 +304,31 @@ Results (all times UTC, 2026-11-30; circuit breaker `enable=false, rollback=fals
 
 #### E1: Circuit breaker with rollback
 
-Results:
-- _pending_
+Results (all times UTC, 2026-11-30). Breaker enabled at 16:22:18 with `update-service`. Afterwards: `enable=true, rollback=true, resetOnHealthyTask=true, thresholdConfiguration BOUNDED_PERCENT 50`, min/max 100/200, still one `COMPLETED` deployment of `:7` (no new deployment triggered).
+
+**E1 `crash`** ([fault run 46461177729](https://github.com/N3ptune/jwt-pizza-service/actions/runs/46461177729), [reset run 46464872636](https://github.com/N3ptune/jwt-pizza-service/actions/runs/46464872636)): files `E1-crash-*`, observation window 900 s
+- Workflow: success. Dispatched 16:22:47, completed 16:25:06. `Deploy new container` step 16:24:42–16:24:43. Registered revision `:8`.
+- Script result: "service NOT stable 900 s after fault run finished" (checked until 16:41:51). At 16:41:54 the task definition was `:8`, but `/` still returned the old version `20261130.161548` and the menu returned 200.
+- `:8` tasks (from `describe-tasks`):
+  - created 16:24:59, stopped 16:31:11: `EssentialContainerExited`, exit 1, `startedAt` empty
+  - created 16:31:20, stopped 16:37:45: `EssentialContainerExited`, exit 1, `startedAt` empty
+  - created 16:37:55, stopped 16:43:35: `EssentialContainerExited`, exit 1, `startedAt` empty
+  - created 16:43:45, stopped 16:44:54: `ServiceSchedulerInitiated`, no exit code. ECS logged "stopped 1 pending tasks" at 16:44:04, after the reset deployment began.
+- ECS events for the first two tasks: started, then "registered 1 targets" about 30 s later, then "deregistered 1 targets" twice plus "begun draining" on taskSet `ecs-svc/7591932758984056878` about 38 s after that. For the third task (started 16:37:55): no "registered" event, and "deregistered/draining" at 16:43:14.
+- Gaps between task launches: about 5 min each (no events from 16:26:07 to 16:31:20, or from 16:32:28 to 16:37:55).
+- **No circuit-breaker, deployment-failed, or rollback events** between 16:22:35 and the reset. The breaker didn't act after three failed tasks, and ECS launched a fourth `:8` task.
+- Not recorded: the crash deployment's own `failedTasks` count. The `deployments` snapshot was taken after the reset had replaced that deployment.
+- Reset: `Deploy new container` 16:43:49. Revision `:9`, version `20261130.164228`, first seen 16:44:53. Old and new versions alternated until 16:45:45. ECS "deployment completed" 16:46:37, script confirmed live and stable 16:46:56.
+- Probe: 626 samples (16:22:39–16:47:03), all `200 200`, 0 error seconds. The crash build's version never appeared on `/`.
+
+**E1 `broken`** ([fault run 46465887794](https://github.com/N3ptune/jwt-pizza-service/actions/runs/46465887794), [reset run 46466778976](https://github.com/N3ptune/jwt-pizza-service/actions/runs/46466778976)): files `E1-broken-*`
+- Workflow: success. Dispatched 16:47:21, completed 16:49:20. `Deploy new container` step 16:49:06–16:49:07. Registered revision `:10`.
+- ECS: task started 16:49:19, target registered 16:49:39, old task stopped 16:50:29, draining 16:50:39, deployment completed 16:51:40, steady state. No circuit-breaker or rollback events. At 16:51:56: version `20261130.164744`, menu 500.
+- Probe: the broken version first appeared on `/` at 16:49:43. First error 16:49:48. Old and broken versions alternated until 16:50:41.
+- Reset: `Deploy new container` 16:53:50. Revision `:11`, version `20261130.165227`, first seen 16:54:28. Broken and reset versions alternated until 16:55:27. Last error 16:55:18. ECS "deployment completed" 16:56:24, script confirmed live and stable 16:56:44.
+- Probe totals: 241 samples (16:47:14–16:56:51). 123 samples `200 500`, 118 `200 200`. Error seconds 284 (`/` 0, menu 284). `/` never failed.
+
+**Cleanup state** (checked after E1): task definition `:11`, version `20261130.165227` (`fault=none`), one `COMPLETED` deployment, 0 failed tasks. Circuit breaker still `enable=true, rollback=true`. No probe processes running. The full stopped-task list is in `stopped-tasks-final.txt`.
 
 ### Results matrix
 
@@ -312,12 +337,16 @@ Results:
 | E0 | none | success | n/a (control) | n/a | n/a | 0 | [46454416575](https://github.com/N3ptune/jwt-pizza-service/actions/runs/46454416575) |
 | E0 | crash | success | not caught (rollout never completed; old task kept serving) | n/a | n/a (0 errors); manual reset deploy 16:06:36, stable 16:09:55 | 0 | [46455451361](https://github.com/N3ptune/jwt-pizza-service/actions/runs/46455451361) |
 | E0 | broken | success | not caught | n/a | 5 min 37 s (16:13:05 → 16:18:42, via manual reset) | 277 (menu) | [46458745182](https://github.com/N3ptune/jwt-pizza-service/actions/runs/46458745182) |
-| E1 | crash | | | | | | |
-| E1 | broken | | | | | | |
+| E1 | crash | success | not caught (no breaker or rollback event; 3 tasks exited 1, a 4th launched) | n/a (nothing within 19 min: 16:24:42 → reset 16:43:49) | n/a (0 errors); manual reset deploy 16:43:49, stable 16:46:56 | 0 | [46461177729](https://github.com/N3ptune/jwt-pizza-service/actions/runs/46461177729) |
+| E1 | broken | success | not caught | n/a | 5 min 30 s (16:49:48 → 16:55:18, via manual reset) | 284 (menu) | [46465887794](https://github.com/N3ptune/jwt-pizza-service/actions/runs/46465887794) |
 
 ### What I learned
 
-This is primarily an excellent example of things looking right but functioning wrong. A large topic of debate and discussion in the current climate is using AI to generate code autonomously, and this is one of the primary concerns. While tools and functions are able to be built that seem to work, under the hood silent but deadly killers can lurk to take down your production, or allow ingress points as vulnerabilities. This was only one of the four layers I planned on covering, but it already took so long without, I just ended up doing this one. Just keep in mind there is a lot more to this.
+Directly from the results, the first thing to note is that green is not necessarily healthy. Every fault run in this experiment finished green in GitHub Actions, including the ones that served 500s for almost five minutes, because the deploy step only asked ECS to start the deployment and never checked the result. Directly related to that, a health check only tests exactly what it gets pointed at. During the broken runs, /api/docs kept passing while every /api/order request failed, so ECS treated the broken version as healthy. Turning on the circuit breaker made no difference there: 277 error seconds without it, 284 with it.
+
+The crash runs had two separate results. The part that worked was the rolling deploy. ECS never removes the old task until a new one is healthy, so in both E0 and E1 users never saw the crashed version and there were zero errors. The part that didn't work was the circuit breaker. In E1, three crashed tasks should have tripped it and triggered a rollback, but ECS launched a fourth task instead and never rolled back. The service stayed stuck on the crashing version for 19 minutes until I reset it by hand. If the old task had died during that time, the result would have been an outage. I still don't know why it didn't trip, since AWS's docs say three failed tasks should be enough. It also turned out that each crash took about six minutes to register, because of the load balancer's 300 second deregistration delay, so even a working breaker would have been slow here.
+
+This is primarily an excellent example of things looking right but functioning wrong. A large topic of debate and discussion in the current climate is using AI to generate code autonomously, and this is one of the primary concerns. While tools and functions are able to be built that seem to work, under the hood silent but deadly killers can lurk to take down your production. The circuit breaker was enabled and configured correctly, and I only found out it didn't act by deliberately breaking a deploy. This was the one safety layer I had time to test. The next one I'd add is a post-deploy smoke test or a CloudWatch alarm on 5xx errors, since that's what it would take to catch the broken endpoint.
 
 ### Resources
 
@@ -328,6 +357,3 @@ This is primarily an excellent example of things looking right but functioning w
 - [Amazon ECS enables built-in blue/green deployments (July 2025)](https://aws.amazon.com/about-aws/whats-new/2025/07/amazon-ecs-built-in-blue-green-deployments/)
 - [Amazon ECS now supports built-in linear and canary deployments (October 2025)](https://aws.amazon.com/about-aws/whats-new/2025/10/amazon-ecs-built-in-linear-canary-deployments)
 - [Amazon ECS blue/green deployments, including lifecycle hooks (AWS docs)](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-blue-green.html)
-- [GitHub Docs: Control Workflow Concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
-- [AWS: ECS Deployment Circuit Breaker](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html)
-- [AWS What's New Jul 2026](https://aws.amazon.com/about-aws/whats-new/2026/07/amazon-ecs-circuit-breaker-settings/)

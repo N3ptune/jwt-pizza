@@ -12,3 +12,5 @@ dist
 /blob-report/
 /playwright/.cache/
 .nyc_output
+
+curiosity/env.sh
