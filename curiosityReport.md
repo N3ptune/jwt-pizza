@@ -328,7 +328,7 @@ Results (all times UTC, 2026-11-30). Breaker enabled at 16:22:18 with `update-se
 - Reset: `Deploy new container` 16:53:50. Revision `:11`, version `20261130.165227`, first seen 16:54:28. Broken and reset versions alternated until 16:55:27. Last error 16:55:18. ECS "deployment completed" 16:56:24, script confirmed live and stable 16:56:44.
 - Probe totals: 241 samples (16:47:14–16:56:51). 123 samples `200 500`, 118 `200 200`. Error seconds 284 (`/` 0, menu 284). `/` never failed.
 
-**Cleanup state** (checked after E1): task definition `:11`, version `20261130.165227` (`fault=none`), one `COMPLETED` deployment, 0 failed tasks. Circuit breaker still `enable=true, rollback=true`. No probe processes running. The full stopped-task list is in `stopped-tasks-final.txt`.
+**Cleanup state** (checked after E1): task definition `:11`, version `20261130.165227` (`fault=none`), one `COMPLETED` deployment, 0 failed tasks. Circuit breaker still `enable=true, rollback=true`, and left on after the experiments (it was off before them). No probe processes running. The full stopped-task list is in `stopped-tasks-final.txt`.
 
 ### Results matrix
 
