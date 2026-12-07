@@ -253,68 +253,80 @@ _Joshua: add your five (or more) self-attack records here._
 
 ## Peer 1 (Jason) attacks on Peer 2 (Joshua)
 
-_Target: https://pizza.joshuajob-cs.click — completed on the agreed test date._
+_Target: https://pizza-service.joshuajob-cs.click — tested 2026-12-07 with Joshua's consent._
+_Three attacks succeeded; three were defended. Destructive tests were avoided (nonexistent IDs / safe proofs)._
 
-### Attack 1
-
-| Item | Result |
-|---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
-
-### Attack 2
+### Attack 1 — Docs config leak
 
 | Item | Result |
 |---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
+| Date | 2026-12-07 |
+| Target | `GET /api/docs` |
+| Classification | OWASP A05 – Security Misconfiguration |
+| Severity | 1 |
+| Description | An unauthenticated `GET /api/docs` returned a `config` object exposing the factory URL (`pizza-factory.cs329.click`) and the full RDS database hostname (`jwt-pizza-service-db.cluster-cyt2kussmool.us-east-1.rds.amazonaws.com`), handing an attacker a direct database target. |
+| Images | ![Joshua Attack 1](images/joshAttack1.png) |
+| Corrections | Reported to peer: remove the `config` block from the docs response. |
 
-### Attack 3
-
-| Item | Result |
-|---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
-
-### Attack 4
+### Attack 2 — Stack-trace leak (defended)
 
 | Item | Result |
 |---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
+| Date | 2026-12-07 |
+| Target | Global error handler (via `POST /api/order`) |
+| Classification | OWASP A05 – Security Misconfiguration |
+| Severity | 0 (unsuccessful) |
+| Description | A malformed order (`{"items":"notanarray"}`) returned HTTP 500 with only `{"message":"Bind parameters must not contain undefined..."}` and **no** `stack` field. The error handler does not leak stack traces. (Minor residual: the message still reveals a database-layer error.) |
+| Images | ![Joshua Attack 2](images/joshAttack2.png) |
+| Corrections | None needed; defended. |
 
-### Attack 5
+### Attack 3 — Price manipulation
 
 | Item | Result |
 |---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
+| Date | 2026-12-07 |
+| Target | `POST /api/order` |
+| Classification | OWASP A04 – Insecure Design |
+| Severity | 2 |
+| Description | An order placed with `price` set to `0` was accepted (HTTP 200), stored as order id 1092 at price 0, and signed by the factory. The server trusts the client-supplied price instead of looking it up from the menu. |
+| Images | ![Joshua Attack 3](images/joshAttack3.png) |
+| Corrections | Reported to peer: compute item price server-side from the menu. |
 
+### Attack 4 — Brute force (rate limiter ineffective)
+
+| Item | Result |
+|---|---|
+| Date | 2026-12-07 |
+| Target | `PUT /api/auth` |
+| Classification | OWASP A07 – Identification & Authentication Failures |
+| Severity | 2 |
+| Description | The login advertises `X-Ratelimit-Limit: 10`, but 15 rapid wrong-password attempts against `d@jwt.com` via Burp Intruder all returned 404 with **no 429 and no delay**. The limiter does not count failed logins (it appears to skip failed requests), so password brute-forcing is not throttled — the control is present but ineffective against the attack it should stop. |
+| Images | ![Joshua Attack 4](images/joshAttack4.png) |
+| Corrections | Reported to peer: count failed auth attempts toward the limit, or add lockout. |
+
+### Attack 5 — SQL injection (defended)
+
+| Item | Result |
+|---|---|
+| Date | 2026-12-07 |
+| Target | `PUT /api/user/:userId` |
+| Classification | OWASP A03 – Injection |
+| Severity | 0 (unsuccessful) |
+| Description | Updating a user with `email` = `x'x@x.com` returned HTTP 200 and stored the value as a literal string (no SQL error), showing the query is parameterized. The injection did not execute. |
+| Images | ![Joshua Attack 5](images/joshAttack5.png) |
+| Corrections | None needed; defended. |
+
+### Attack 6 — Unauthenticated franchise delete (defended)
+
+| Item | Result |
+|---|---|
+| Date | 2026-12-07 |
+| Target | `DELETE /api/franchise/:franchiseId` |
+| Classification | OWASP A01 – Broken Access Control |
+| Severity | 0 (unsuccessful) |
+| Description | `DELETE /api/franchise/999999` with **no** Authorization header returned HTTP 401 unauthorized. The route enforces authentication. A nonexistent id was used so no real data was at risk. |
+| Images | ![Joshua Attack 6](images/joshAttack6.png) |
+| Corrections | None needed; defended. |
 
 ---
 
