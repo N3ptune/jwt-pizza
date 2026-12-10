@@ -186,65 +186,65 @@ To test the full OWASP Top Ten, the remaining five categories were also examined
 
 _Joshua: add your five (or more) self-attack records here._
 
-### Attack 1
+### Attack 1 — Login bypass with an empty password
 
 | Item | Result |
 |---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
+| Date | 2026-12-07 |
+| Target | `PUT /api/auth` |
+| Classification | OWASP A07 – Identification & Authentication Failures |
+| Severity | 4 (critical — complete authentication bypass) |
+| Description | `DB.getUser` skipped the bcrypt check whenever the password was falsy (`password && !bcrypt.compare(...)`) — a shortcut `updateUser` relied on to re-read a user. As a result, sending `PUT /api/auth` with a real `email` and **no password** returned HTTP 200 and a valid token for that account, logging in as anyone whose email was known. The login rate limiter skips successful requests, so it offered no protection against the bypass. Only the admin's email being secret kept the administrator account out of reach. |
+| Images | Code finding (see fix commit `8ef685f`); reproducible with a no-password `PUT /api/auth`. |
+| Corrections | `getUser` now always requires a password (`!user \|\| !password \|\| !bcrypt.compare(...)`), and `updateUser` re-reads through a new `getUserById` that looks a user up by primary key with no password check. No path can bypass the password now. Covered by a new test (`test(auth): login without a password is rejected`). |
 
-### Attack 2
-
-| Item | Result |
-|---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
-
-### Attack 3
+### Attack 2 — Production secrets leaked via a public CI build artifact
 
 | Item | Result |
 |---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
+| Date | 2026-12-07 |
+| Target | GitHub Actions build artifact `package` (public `jwt-pizza-service` repo) |
+| Classification | OWASP A08 – Software and Data Integrity Failures (also A05 – Security Misconfiguration) |
+| Severity | 4 (critical — full service and database compromise) |
+| Description | The service's CI built a `dist/` directory whose `config.js` held every production secret in plaintext — the JWT signing secret, the factory API key, the Grafana metrics and logging keys, the RDS username, password and hostname, and the admin credentials — then uploaded `dist/` as an Actions artifact. On a **public** repository, Actions artifacts are downloadable by any signed-in GitHub user, so all of those secrets were retrievable by anyone (15 artifacts were present, the oldest from October, none expired). |
+| Images | 15 `package` artifacts listed in the Actions UI (since deleted). |
+| Corrections | `config.js` was removed from the artifact — the build now ships code only, and the deploy job writes `config.js` from GitHub secrets immediately before the image build, where it never leaves the runner. All 15 existing artifacts were deleted, and the exposed JWT secret and database password were rotated. |
 
-### Attack 4
-
-| Item | Result |
-|---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
-
-### Attack 5
+### Attack 3 — Deleting a franchise without being an admin
 
 | Item | Result |
 |---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
+| Date | 2026-12-07 |
+| Target | `DELETE /api/franchise/:franchiseId` |
+| Classification | OWASP A01 – Broken Access Control |
+| Severity | 3 before the fix (anyone could delete any franchise and its stores); 0 after |
+| Description | The delete-franchise route had no `authenticateToken` and no admin check, so any caller, logged in or not, could delete any franchise. After the fix I re-ran it against production with a nonexistent id (`999999`) so nothing real was at risk: with no token it returned **401** `unauthorized`, and with a freshly registered diner's token it returned **403** `unable to delete a franchise`. |
+| Images | ![Self attack 3](images/selfAttack3.png) |
+| Corrections | The route now requires a login (`authenticateToken`) and the admin role (403 otherwise). Covered by a new test that a diner and an anonymous caller are both refused (commits `177615d` test, `99653ee` fix). |
+
+### Attack 4 — Account takeover with a stolen token (no current password, tokens never revoked)
+
+| Item | Result |
+|---|---|
+| Date | 2026-12-07 |
+| Target | `PUT /api/user/:userId` |
+| Classification | OWASP A07 – Identification & Authentication Failures |
+| Severity | 3 (full, persistent account takeover) |
+| Description | `PUT /api/user/:userId` changes a user's password or email with **no current-password check** — the only requirement is a valid token for that user. So anyone who gets a token (shared computer, XSS, an intercepted request) can change the victim's password and lock them out. Worse, a password change never deletes the user's existing auth rows, so the attacker's original token keeps working even after the victim resets their password. Demonstrated on production against a throwaway victim (id 8): `PUT /api/user/8` with only the stolen token and `{"password":"attacker-owns-this"}` returned **200** and a fresh token; the victim's original password then returned **404**; and the attacker's pre-reset token still returned **200** on `/api/user/me` and could re-take the account. |
+| Images | ![Self attack 4](images/selfAttack4.png) |
+| Corrections | Fixed. (1) A self-service email or password change now requires the current password (`403 incorrect password`); an admin editing another user still doesn't need it. (2) A password change deletes every auth row for the user, so a stolen token dies the moment the owner resets. Backend commits `a123ad0` (test), `6ab6978` (impl); frontend commits `69bb5ea`, `c5b8b54` add the current-password field. |
+
+### Attack 5 — User enumeration through login timing
+
+| Item | Result |
+|---|---|
+| Date | 2026-12-07 |
+| Target | `PUT /api/auth` |
+| Classification | OWASP A07 – Identification & Authentication Failures |
+| Severity | 1 (information disclosure — reveals which emails have accounts) |
+| Description | A login with a wrong password returns the same `404 unknown user` whether or not the email exists, but the response time gives it away. For a real account the server runs bcrypt against the stored hash (~0.4s extra); for an unknown email it finds no row and skips bcrypt. On production, wrong-password logins for a registered email took ~0.6–0.9s while an unknown email took ~0.33–0.37s — a consistent, measurable gap. An attacker can feed in an email list and learn which ones are real, then focus password attacks on them. |
+| Images | ![Self attack 5](images/selfAttack5.png) — output of `attack5-timing.sh` |
+| Corrections | Fixed. `getUser` now runs a bcrypt comparison against a dummy hash (same cost as real ones) when the email is unknown, so every login does exactly one bcrypt. Re-run on production after the deploy: a registered email took ~0.58–0.82s and unknown emails ~0.59–0.62s — no gap. Backend commits `2ed921d` (test), `caa564b` (impl). |
 
 
 ---
@@ -264,7 +264,7 @@ _Three attacks succeeded; three were defended. Destructive tests were avoided (n
 | Target | `GET /api/docs` |
 | Classification | OWASP A05 – Security Misconfiguration |
 | Severity | 1 |
-| Description | An unauthenticated `GET /api/docs` returned a `config` object exposing the factory URL (`pizza-factory.cs329.click`) and the full RDS database hostname (`jwt-pizza-service-db.cluster-cyt2kussmool.us-east-1.rds.amazonaws.com`), handing an attacker a direct database target. |
+| Description | An unauthenticated `GET /api/docs` returned a `config` object exposing the factory URL (`pizza-factory.cs329.click`) and the full RDS database hostname (`jwt-pizza-service-db.cluster-...us-east-1.rds.amazonaws.com`), handing an attacker a direct database target. |
 | Images | ![Joshua Attack 1](images/joshAttack1.png) |
 | Corrections | Reported to peer: remove the `config` block from the docs response. |
 
@@ -334,65 +334,65 @@ _Three attacks succeeded; three were defended. Destructive tests were avoided (n
 
 _Target: https://pizza.jasonpizza-service.click_
 
-### Attack 1
+### Attack 1 — Production secrets leaked via a public CI build artifact
 
 | Item | Result |
 |---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
+| Date | 2026-12-08 |
+| Target | GitHub Actions build artifact `package` (public `N3ptune/jwt-pizza-service` repo) |
+| Classification | OWASP A05 – Security Misconfiguration (also A08 – Software and Data Integrity Failures) |
+| Severity | 4 (critical — full service and database compromise) |
+| Description | **Reconnaissance:** I located Jason's GitHub account by browsing the forks of the course `jwt-pizza` repository and sorting by most recently pushed — that narrowed hundreds of student forks to about four pages of active ones, and his account was quick to spot among them. From there I opened his public `jwt-pizza-service` fork and read the CI workflow directly. **Finding:** the service's CI "Write config file" step expands every production secret into `src/config.js`, and "Create dist" copies it into `dist/` (then seds in the RDS username, password and hostname) before uploading `dist/` as the Actions artifact `package` with no `retention-days`. On a **public** repository, Actions artifacts are downloadable by any signed-in GitHub user, so one download yielded, in plaintext: the JWT signing secret, the factory API key, both the Grafana metrics and logging push keys (endpoint, account ID, API key), and the database username, password and hostname. The JWT secret plus the database credentials together are a full service compromise — an attacker can connect directly to the RDS instance or mint a valid admin token and insert it into the `auth` table. The leaked Grafana keys further allow forging metrics and log entries in the victim's observability tenant. |
+| Images | ![Attack on Jason 1](images/joshAttack-artifact-leak.png) — the downloaded `package/config.js`, every secret value redacted, confirming all fields were populated with real credentials. |
+| Corrections | Recommended to Jason: stop shipping `config.js` in the artifact — build code only and have the deploy job write `config.js` from GitHub secrets just before the image build, so secrets never leave the runner; set a short `retention-days`; delete all existing `package` artifacts; and rotate the JWT secret, database password, factory key and Grafana tokens, since they have been exposed. |
 
-### Attack 2
-
-| Item | Result |
-|---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
-
-### Attack 3
+### Attack 2 — Login bypass with an empty password
 
 | Item | Result |
 |---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
+| Date | 2026-12-08 |
+| Target | `PUT https://pizza-service.jasonpizza-service.click/api/auth` |
+| Classification | OWASP A07 – Identification & Authentication Failures |
+| Severity | 4 (critical — complete authentication bypass) |
+| Description | In `database.js`, `getUser` guards the password check with `password && !bcrypt.compare(...)`, so when the password is missing the comparison is skipped and any existing email is authenticated. Sending `PUT /api/auth` with a real email and **no password** returns a valid token for that account — login as anyone whose email is known (admin included, if the admin email is discoverable). Confirmed on production: `curl -X PUT https://pizza-service.jasonpizza-service.click/api/auth -d '{"email":"d@jwt.com"}'` (no password field) returned **HTTP 200** with `{"user":{"id":2,"name":"pizza diner","email":"d@jwt.com","roles":[{"role":"diner"}]},"token":"<valid session token>"}` — a full login as that diner with no credentials. |
+| Images | ![Attack on Jason 2](images/joshAttack2-login-bypass.png) — the no-password `PUT /api/auth` returning 200 and a session token (token value redacted). |
+| Corrections | Recommended to Jason: require a password on every login (`!user \|\| !password \|\| !bcrypt.compare(...)`), and if `updateUser` relied on the shortcut, re-read the user by primary key instead. |
 
-### Attack 4
-
-| Item | Result |
-|---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
-
-### Attack 5
+### Attack 3 — Account takeover via user update with no current password
 
 | Item | Result |
 |---|---|
-| Date |  |
-| Target |  |
-| Classification | OWASP A?? – |
-| Severity |  |
-| Description |  |
-| Images |  |
-| Corrections |  |
+| Date | 2026-12-08 |
+| Target | `PUT https://pizza-service.jasonpizza-service.click/api/user/:userId` |
+| Classification | OWASP A07 – Identification & Authentication Failures (also A01 – Broken Access Control) |
+| Severity | 3 (account takeover given a token) |
+| Description | `userRouter` → `database.js updateUser` changes a user's email or password with **no current-password check** — the only requirement is a valid token for that account (`userRouter.js` checks `user.id === userId`, then updates). Anyone who obtains a token (shared computer, XSS, intercepted request) can change the victim's password and lock them out. Confirmed on production: registered a throwaway diner (id 566), then `PUT /api/user/566` with **only that token** and `{"email":"<same>","password":"attacker-set-this"}` returned **HTTP 200** and a fresh token — no current password required. Logging in with the new password then returned **HTTP 200**, proving the password was permanently changed. (A password-only request additionally returns a `500 "Bind parameters must not contain undefined"` because `updateUser` re-reads through `getUser(email, ...)` with an undefined email — a separate error-handling/DB-disclosure bug.) |
+| Images | ![Attack on Jason 3](images/joshAttack3-account-takeover.png) — the `PUT /api/user/:id` password change sent with only the token and no current password, followed by a login with the attacker-set password returning 200, proving the change persisted (tokens redacted). |
+| Corrections | Recommended to Jason: require the current password for a self-service email/password change (admins editing others exempt), and delete the user's auth rows on a password change so old tokens stop working. |
+
+### Attack 4 — User enumeration through login timing
+
+| Item | Result |
+|---|---|
+| Date | 2026-12-08 |
+| Target | `PUT https://pizza-service.jasonpizza-service.click/api/auth` |
+| Classification | OWASP A07 – Identification & Authentication Failures |
+| Severity | 1 (information disclosure — reveals which emails have accounts) |
+| Description | A wrong-password login returns the same `404 unknown user` whether or not the email exists, but the response time gives it away: for a real account the server runs bcrypt against the stored hash; for an unknown email it finds no row and skips bcrypt, returning faster. Measured with `attacks4-5.sh` (15 samples each). Confirmed on production: wrong-password logins for the registered email `d@jwt.com` took ~0.47–0.65s (median ~0.52s), while an unknown email returned in ~0.26s — a consistent ~0.25s gap that reliably distinguishes real accounts from non-existent ones. An attacker can feed an email list through this and learn which addresses have accounts, then target password attacks at them. |
+| Images | ![Attack on Jason 4](images/joshAttack4-timing.png) — `attacks4-5.sh` timing output: known email ~0.5s vs unknown ~0.26s. |
+| Corrections | Recommended to Jason: run one bcrypt comparison against a dummy hash when the email is unknown, so every login costs the same regardless of whether the account exists. |
+
+### Attack 5 — Login rate-limiter bypass via spoofed X-Forwarded-For (attempted — defended)
+
+| Item | Result |
+|---|---|
+| Date | 2026-12-08 |
+| Target | `PUT https://pizza-service.jasonpizza-service.click/api/auth` |
+| Classification | OWASP A07 – Identification & Authentication Failures (also A04 – Insecure Design) |
+| Severity | 0 (attempted, properly mitigated) |
+| Description | The service rate-limits `/api/auth` (20 per 15 min) and sets `app.set('trust proxy', 1)`. I tried to defeat the limit by sending a different forged `X-Forwarded-For` on each request (`attacks4-5.sh` 5b, 25 attempts), reasoning that a spoofable client IP would hand each request a fresh counter. It did not work: all 25 spoofed requests returned **429 Too Many Requests**, identical to 25 from a single real IP (5a). Because his ALB appends the genuine client IP and `trust proxy` is set to exactly 1 hop, Express derives the client IP from the real connection and ignores the attacker-supplied header entries, so the limiter counts the true source. The spoof would only succeed if `trust proxy` were set too permissively (`true` or a large number); 1 is the correct value for a single proxy. |
+| Images | ![Attack on Jason 5](images/joshAttack5-ratelimit-defended.png) — 25 logins with rotating spoofed `X-Forwarded-For`, every one still 429. |
+| Corrections | None needed — the control held. Residual (not exploited here): the limiter is per-IP and in-memory per task, so a genuinely distributed source (many real IPs) or a counter reset on redeploy could still aid a slow brute force; an account-based lockout in a shared store would harden it further. |
 
 
 ---
