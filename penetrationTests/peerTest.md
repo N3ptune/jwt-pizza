@@ -399,13 +399,4 @@ _Target: https://pizza.jasonpizza-service.click_
 
 # Combined Summary of Learnings
 
-_Written jointly by both peers._
-
-- What classes of vulnerability were most common across both deployments?
-- Which attacks succeeded, and why?
-- What did hardening (parameterized queries, auth checks, rate limiting, headers, dependency updates) prevent on the second pass?
-- What would each of us do differently in a real production system?
-
-# Star Ratings
-
-Each peer rates the other in the Pizza Factory Penetration Testing interface (1–5 stars).
+Protecting an open source repository is very different from protecting a private one, because everyone can see your code. Open source projects like Firefox deal with this all the time: anyone can read Firefox's code, and Mozilla pays a bug bounty to people who find and report security holes. That is dangerous because attackers can read the code, but it also lets ethical hackers find and report vulnerabilities easily. That is how the most serious finding was made: reading a public CI workflow showed that production secrets were being uploaded as a downloadable GitHub Actions artifact. When you are protecting a system you need to be creative in thinking about what a hacker might try, because hackers are creative. Even a system that seems heavily protected can still be at risk. We both had flaws even after significant hardening, and the artifact leak had been checked for during self-testing and still missed. In the future, with many credentials to manage, we could use a secrets manager like Doppler instead of writing them into files during the build. Hackers will use creative methods to learn from hidden information like how long a password takes to hash. We could learn more about what hackers will try by reading histories of past incidents. AI is powerful enough to sort through past instances and tell us what would apply to our code base. However watching the logging can reveal when someone is trying to get information in a more round about way. If someone were to try a bunch of different usernames to reveal what was real, that would be visible in the logs.
